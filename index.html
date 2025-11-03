@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Search</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root {
+      --bg:#fafafa; --fg:#111; --muted:#666; --card:#fff; --brand:#111; --border:#eaeaea;
+      --radius:14px;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial}
+    .wrap{max-width:880px;margin:40px auto;padding:0 16px}
+    .title{font-size:28px;margin:0 0 18px}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px}
+    .searchbar{display:flex;gap:8px;align-items:center;position:relative}
+    .searchbar input[type=search]{flex:1;padding:14px 16px;border:1px solid var(--border);border-radius:12px;font-size:16px}
+    .searchbar button{padding:12px 16px;border-radius:12px;border:1px solid var(--brand);background:var(--brand);color:#fff;cursor:pointer}
+    .suggest{position:absolute;top:58px;left:0;right:0;background:#fff;border:1px solid var(--border);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.08);overflow:hidden;display:none;max-height:320px;overflow:auto;z-index:10}
+    .suggest a{display:flex;gap:10px;padding:10px 12px;text-decoration:none;color:inherit;border-bottom:1px solid var(--border)}
+    .suggest a:last-child{border-bottom:0}
+    .s-thumb{width:46px;height:46px;border-radius:8px;background:#f1f1f1;flex-shrink:0;object-fit:cover}
+    .s-name{font-size:14px;line-height:1.2}
+    .s-price{font-weight:600;font-size:13px;color:#1a7f37;margin-left:auto;align-self:center}
+    .muted{color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1 class="title">Find great products</h1>
+    <div class="card">
+      <form class="searchbar" action="results.html" method="get" autocomplete="off">
+        <input id="q" name="tsq" type="search" placeholder="Search products" />
+        <button type="submit">Search</button>
+        <div id="suggest" class="suggest"></div>
+      </form>
+      <p class="muted" style="margin-top:10px">Type to see quick suggestions. Press Enter to view full results.</p>
+    </div>
+  </div>
+
+<script>
+  // ======= CONFIG: replace these =======
+const TS_HOST       = "jk63y17chmrwvqbpp-1.a1.typesense.net";
+const TS_PROTOCOL   = "https";
+const TS_PORT       = "443";             // keep the port, like the plugin
+const TS_COLLECTION = "demo";            // same collection
+const TS_SEARCH_KEY = "1XAYqOpZnJwiTAWbKVmib4kA4cPg49pq"; // same key WP uses
+const TS_QUERY_BY   = "categories,ai_tags,name,product_type,product_description,sustainable_description,store_name,variants";
+  // Optional field names present in your docs:
+  const FIELD_IMAGE    = "images";            // change if different
+  const FIELD_NAME     = "name";
+  const FIELD_PRICE    = "price";
+  const FIELD_URL      = "source_url";           // page to open
+  // =====================================
+
+  const qEl = document.getElementById("q");
+  const box = document.getElementById("suggest");
+
+  function base() {
+    return `${TS_PROTOCOL}://${TS_HOST}:${TS_PORT}`;
+  }
+  function endpoint(params) {
+    return `${base()}/collections/${encodeURIComponent(TS_COLLECTION)}/documents/search?${params.toString()}`;
+  }
+
+  // images can be: string[], a single comma-joined string, or a single URL string
+function firstImageUrl(doc) {
+  const v = doc.images;
+  if (!v) return null;
+
+  // If it's an array, take the first element. If that element is a comma-joined string, split it.
+  if (Array.isArray(v)) {
+    if (v.length === 0) return null;
+    const first = v[0];
+    if (typeof first === "string") {
+      const parts = first.split(",").map(s => s.trim()).filter(Boolean);
+      return parts[0] || null;
+    }
+    return null;
+  }
+
+  // If it's a string, split on commas, return first
+  if (typeof v === "string") {
+    const parts = v.split(",").map(s => s.trim()).filter(Boolean);
+    return parts[0] || null;
+  }
+
+  return null;
+}
+
+
+  async function tsSearchGET(q) {
+    const params = new URLSearchParams({
+      q: q && q.trim() ? q.trim() : "*",
+      query_by: TS_QUERY_BY,
+      per_page: "6",
+      page: "1",
+      include_fields: "id,name,price,store_name,product_type,source_url,images",
+      highlight_full_fields: "name,product_description",
+      highlight_start_tag: "<em>",
+      highlight_end_tag: "</em>"
+    });
+
+    const res = await fetch(endpoint(params), {
+      method: "GET",
+      headers: { "X-TYPESENSE-API-KEY": TS_SEARCH_KEY }
+    });
+
+    if (!res.ok) {
+      const txt = await res.text();
+      console.error("Typesense error", res.status, txt);
+      return { hits: [] };
+    }
+    return res.json();
+  }
+
+  function priceFmt(v) {
+    if (v === undefined || v === null || v === "") return "";
+    const num = Number(v);
+    if (Number.isFinite(num)) return "₹" + num.toFixed(0);
+    return String(v);
+  }
+
+  function renderSuggest(hits) {
+    if (!hits || !hits.length) { box.style.display = "none"; box.innerHTML = ""; return; }
+    box.style.display = "block";
+    box.innerHTML = hits.map(h => {
+      const d = h.document || {};
+      const imgUrl = firstImageUrl(d);
+    const img = imgUrl
+    ? `<img class="s-thumb" src="${imgUrl}" alt="">`
+    : `<div class="s-thumb"></div>`;
+      const price = priceFmt(d[FIELD_PRICE]);
+      const name = (d[FIELD_NAME] || "").toString();
+      const url  = d[FIELD_URL] || "#";
+      return `<a href="${url}" target="_blank">${img}<div class="s-name">${name}</div>${price ? `<div class="s-price">${price}</div>` : ""}</a>`;
+    }).join("");
+  }
+
+  let t;
+  qEl.addEventListener("input", () => {
+    const val = qEl.value.trim();
+    clearTimeout(t);
+    if (!val) { box.style.display = "none"; box.innerHTML = ""; return; }
+    t = setTimeout(async () => {
+      try {
+        const data = await tsSearchGET(val);
+        renderSuggest((data.hits || []).slice(0, 6));
+      } catch(e){ box.style.display="none"; }
+    }, 160);
+  });
+
+  document.addEventListener("click", e => {
+    if (!box.contains(e.target) && e.target !== qEl) { box.style.display = "none"; }
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Results</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root {
+      --bg:#fafafa; --fg:#111; --muted:#666; --card:#fff; --brand:#111; --border:#eaeaea;
+      --radius:14px; --accent:#111;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial}
+    a{color:inherit}
+    .wrap{max-width:1200px;margin:24px auto;padding:0 16px}
+    .top{display:flex;gap:12px;align-items:center;margin-bottom:14px}
+    .top form{display:flex;gap:8px;flex:1}
+    .top input[type=search]{flex:1;padding:12px 14px;border:1px solid var(--border);border-radius:12px;font-size:16px}
+    .top button{padding:10px 14px;border-radius:12px;border:1px solid var(--brand);background:var(--brand);color:#fff;cursor:pointer}
+    .layout{display:grid;grid-template-columns:260px 1fr;gap:16px}
+    @media (max-width: 900px){ .layout{grid-template-columns:1fr} }
+    .side,.content{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
+    .facet{margin-bottom:18px}
+    .facet h4{margin:0 0 8px;font-size:15px}
+    .facet a{display:block;padding:6px 8px;border-radius:8px;text-decoration:none;color:inherit}
+    .facet a:hover{background:#f7f7f7}
+    .active-chip{display:inline-flex;gap:6px;align-items:center;padding:6px 10px;border:1px solid var(--border);border-radius:12px;margin:0 6px 6px 0;background:#f6f6f6;font-size:13px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
+    .card{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:#fff}
+    .thumb{aspect-ratio:1/1;background:#f1f1f1;display:flex;align-items:center;justify-content:center}
+    .thumb img{width:100%;height:100%;object-fit:cover}
+    .info{padding:12px}
+    .name{font-size:14px;line-height:1.35;min-height:38px}
+    .price{margin-top:6px;font-weight:700;color:#1a7f37}
+    .meta{margin-top:6px;color:var(--muted);font-size:12px}
+    .actions{padding:12px;border-top:1px solid var(--border);display:flex;justify-content:flex-end}
+    .btn{padding:9px 12px;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:10px;text-decoration:none}
+    .pager{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+    .pager a,.pager span{padding:6px 10px;border:1px solid var(--border);border-radius:10px;text-decoration:none}
+    .pager .is-active{background:#111;color:#fff;border-color:#111}
+    .muted{color:var(--muted)}
+    .chips{margin:6px 0 12px}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <form action="results.html" method="get">
+      <input type="search" name="tsq" id="q" placeholder="Search products" />
+      <button type="submit">Search</button>
+    </form>
+    <div id="summary" class="muted"></div>
+  </div>
+
+  <div class="layout">
+    <aside class="side">
+      <div id="activeFilters" class="chips"></div>
+      <div class="facet">
+        <h4>Store</h4>
+        <div id="facet-store"></div>
+      </div>
+      <div class="facet">
+        <h4>Category</h4>
+        <div id="facet-category"></div>
+      </div>
+      <div class="facet">
+        <h4>Type</h4>
+        <div id="facet-type"></div>
+      </div>
+    </aside>
+
+    <section class="content">
+      <div id="grid" class="grid"></div>
+      <div id="pager" class="pager"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+  // ======= CONFIG: replace these =======
+ const TS_HOST       = "jk63y17chmrwvqbpp-1.a1.typesense.net";
+const TS_PROTOCOL   = "https";
+const TS_PORT       = "443";             // keep the port, like the plugin
+const TS_COLLECTION = "demo";            // same collection
+const TS_SEARCH_KEY = "1XAYqOpZnJwiTAWbKVmib4kA4cPg49pq"; // same key WP uses
+const TS_QUERY_BY   = "categories,ai_tags,name,product_type,product_description,sustainable_description,store_name,variants,collection_name";
+  const TS_FACET_BY    = "categories,ai_tags,store_name,product_type,variants";
+  const PER_PAGE       = 10;
+  // Optional doc field names:
+  const FIELD_IMAGE    = "images";
+  const FIELD_NAME     = "name";
+  const FIELD_PRICE    = "price";
+  const FIELD_URL      = "source_url";
+  const FIELD_STORE    = "store_name";
+  const FIELD_CATEGORY = "categories";
+  const FIELD_TYPE     = "product_type";
+  // =====================================
+
+  function base(){ return `${TS_PROTOCOL}://${TS_HOST}:${TS_PORT}`; }
+  function endpoint(params){
+    return `${base()}/collections/${encodeURIComponent(TS_COLLECTION)}/documents/search?${params.toString()}`;
+  }
+
+
+  // images can be: string[], a single comma-joined string, or a single URL string
+function firstImageUrl(doc) {
+  const v = doc.images;
+  if (!v) return null;
+
+  // If it's an array, take the first element. If that element is a comma-joined string, split it.
+  if (Array.isArray(v)) {
+    if (v.length === 0) return null;
+    const first = v[0];
+    if (typeof first === "string") {
+      const parts = first.split(",").map(s => s.trim()).filter(Boolean);
+      return parts[0] || null;
+    }
+    return null;
+  }
+
+  // If it's a string, split on commas, return first
+  if (typeof v === "string") {
+    const parts = v.split(",").map(s => s.trim()).filter(Boolean);
+    return parts[0] || null;
+  }
+
+  return null;
+}
+
+  function qs() {
+    const p = new URLSearchParams(location.search);
+    return {
+      q: p.get("tsq") || "",
+      page: Math.max(1, parseInt(p.get("page")||"1", 10)),
+      store: p.getAll("f.store"),
+      cat: p.getAll("f.cat"),
+      type: p.getAll("f.type")
+    };
+  }
+  function setQS(obj) {
+    const p = new URLSearchParams();
+    if (obj.q) p.set("tsq", obj.q);
+    if (obj.page && obj.page>1) p.set("page", obj.page);
+    obj.store.forEach(v => p.append("f.store", v));
+    obj.cat.forEach(v   => p.append("f.cat", v));
+    obj.type.forEach(v  => p.append("f.type", v));
+    history.replaceState(null, "", location.pathname + "?" + p.toString());
+  }
+
+  function jsonEsc(v){ const s = String(v).replace(/([\"\\])/g,"\\$1"); return `"${s}"`; }
+  function buildFilterBy(state) {
+    const terms = [];
+    if (state.store.length) terms.push("(" + state.store.map(v => `${FIELD_STORE}:=${jsonEsc(v)}`).join(" || ") + ")");
+    if (state.cat.length)   terms.push("(" + state.cat.map(v   => `${FIELD_CATEGORY}:=${jsonEsc(v)}`).join(" || ") + ")");
+    if (state.type.length)  terms.push("(" + state.type.map(v  => `${FIELD_TYPE}:=${jsonEsc(v)}`).join(" || ") + ")");
+    return terms.join(" && ");
+  }
+
+  async function tsSearchGET(state) {
+    const params = new URLSearchParams({
+      q: state.q && state.q.trim() ? state.q.trim() : "*",
+      query_by: TS_QUERY_BY,
+      per_page: String(PER_PAGE),
+      page: String(state.page),
+      facet_by: TS_FACET_BY,
+      max_facet_values: "20",
+      include_fields: "id,name,price,store_name,product_type,source_url,images"
+    });
+    const fb = buildFilterBy(state);
+    if (fb) params.set("filter_by", fb);
+
+    const res = await fetch(endpoint(params), {
+      method: "GET",
+      headers: { "X-TYPESENSE-API-KEY": TS_SEARCH_KEY }
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      console.error("Typesense error", res.status, txt);
+      return { hits: [], found: 0, facet_counts: [] };
+    }
+    return res.json();
+  }
+
+  function priceFmt(v) {
+    if (v === undefined || v === null || v === "") return "";
+    const num = Number(v);
+    if (Number.isFinite(num)) return "$" + num.toFixed(0);
+    return String(v);
+  }
+
+  function renderSummary(state, data) {
+    const total = data.found || 0;
+    const el = document.getElementById("summary");
+    el.textContent = `Found ${total} for “${state.q}”`;
+  }
+
+  function renderGrid(hits) {
+    const grid = document.getElementById("grid");
+    if (!hits.length) { grid.innerHTML = "<p>No results.</p>"; return; }
+    const html = hits.map(h => {
+      const d = h.document || {};
+      const imgUrl = firstImageUrl(d);
+      const img = imgUrl ? `<img src="${imgUrl}" alt="">` : "";
+      const name = (d[FIELD_NAME] || "").toString();
+      const price = priceFmt(d[FIELD_PRICE]);
+      const url = d[FIELD_URL] || "#";
+      const store = d[FIELD_STORE] || "";
+      return `
+        <article class="card">
+          <div class="thumb">${img}</div>
+          <div class="info">
+            <div class="name">${name}</div>
+            ${price ? `<div class="price">${price}</div>` : ""}
+            ${store ? `<div class="meta">${store}</div>` : ""}
+          </div>
+          <div class="actions">
+            <a class="btn" href="${url}" target="_blank" rel="noopener">View</a>
+          </div>
+        </article>`;
+    }).join("");
+    grid.innerHTML = html;
+  }
+
+  function renderPager(state, found) {
+    const pager = document.getElementById("pager");
+    const pages = Math.max(1, Math.ceil(found / PER_PAGE));
+    if (pages <= 1) { pager.innerHTML = ""; return; }
+    let html = "";
+    for (let i=1;i<=pages;i++){
+      if (i === state.page) html += `<span class="is-active">${i}</span>`;
+      else {
+        const url = new URL(location.href);
+        url.searchParams.set("page", i);
+        html += `<a href="${url.toString()}">${i}</a>`;
+      }
+    }
+    pager.innerHTML = html;
+    pager.querySelectorAll("a").forEach(a => {
+      a.addEventListener("click", e => {
+        e.preventDefault();
+        const p = parseInt(new URL(a.href).searchParams.get("page"), 10);
+        const s = qs(); s.page = p; setQS(s); searchPage();
+      });
+    });
+  }
+
+  function chip(label, onClose) {
+    const el = document.createElement("span");
+    el.className = "active-chip";
+    el.innerHTML = `${label} <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="#666" stroke-width="2" stroke-linecap="round"/></svg>`;
+    el.style.cursor = "pointer";
+    el.addEventListener("click", onClose);
+    return el;
+  }
+
+  function renderFacets(state, facetCounts) {
+    const map = {}; (facetCounts||[]).forEach(fc => { map[fc.field_name] = fc.counts || []; });
+
+    const active = document.getElementById("activeFilters");
+    active.innerHTML = "";
+    state.store.forEach(v => active.appendChild(chip(`Store: ${v}`, () => { state.store = state.store.filter(x => x !== v); setQS(state); searchPage(); })));
+    state.cat.forEach(v   => active.appendChild(chip(`Category: ${v}`, () => { state.cat   = state.cat.filter(x => x !== v); setQS(state); searchPage(); })));
+    state.type.forEach(v  => active.appendChild(chip(`Type: ${v}`, () => { state.type  = state.type.filter(x => x !== v); setQS(state); searchPage(); })));
+
+    function facetList(targetId, arr, pushFn) {
+      const box = document.getElementById(targetId);
+      box.innerHTML = "";
+      (arr||[]).slice(0, 20).forEach(item => {
+        const val = item.value; const count = item.count;
+        const a = document.createElement("a");
+        a.href = "#"; a.textContent = `${val} (${count})`;
+        a.addEventListener("click", e => { e.preventDefault(); pushFn(val); setQS(state); searchPage(); });
+        box.appendChild(a);
+      });
+    }
+    facetList("facet-store",    map[FIELD_STORE],    v => { if (!state.store.includes(v)) state.store.push(v); state.page=1; });
+    facetList("facet-category", map[FIELD_CATEGORY], v => { if (!state.cat.includes(v))   state.cat.push(v);   state.page=1; });
+    facetList("facet-type",     map[FIELD_TYPE],     v => { if (!state.type.includes(v))  state.type.push(v);  state.page=1; });
+  }
+
+  async function searchPage() {
+    const state = qs();
+    document.getElementById("q").value = state.q;
+    const data = await tsSearchGET(state);
+    renderSummary(state, data);
+    renderGrid(data.hits || []);
+    renderPager(state, data.found || 0);
+    renderFacets(state, data.facet_counts || []);
+    setQS(state);
+  }
+
+  (function init(){
+    const s = qs();
+    if (!s.q) {
+      document.getElementById("grid").innerHTML = "<p class='muted'>Enter a search above.</p>";
+      return;
+    }
+    searchPage();
+    document.querySelector(".top form").addEventListener("submit", () => {
+      const st = qs(); st.page = 1; setQS(st);
+    });
+  })();
+</script>
+</body>
+</html>
